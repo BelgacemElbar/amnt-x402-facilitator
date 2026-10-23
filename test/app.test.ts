@@ -19,9 +19,9 @@ const payer = { network: "hedera:testnet", address: "0.0.fee", unit: "HBAR" as c
 const req = { scheme: "exact", network: "hedera:testnet", asset: "0.0.429274", amount: "1000", payTo: "0.0.shop", maxTimeoutSeconds: 180 };
 const payload = (id: string) => ({ x402Version: 2, payload: { transaction: id }, resource: { url: "https://api.example.com/weather" } });
 
-async function setup(env: Record<string, string> = {}) {
+async function setup(env: Record<string, string> = {}, facilitator = fake()) {
   const store = await sqliteStore(":memory:");
-  const app = createFacilitatorApp({ facilitator: fake(), feePayers: [payer], store, env });
+  const app = createFacilitatorApp({ facilitator, feePayers: [payer], store, env });
   const post = (path: string, body: unknown) =>
     app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
   return { app, store, post };
@@ -76,6 +76,27 @@ test("every settle and refusal is logged, and /transactions and /stats read it",
   assert.equal(stats.settlements, 1);
   assert.equal(stats.volumeAtomic, "1000");
   assert.equal(stats.daily.length, 7);
+});
+
+test("payment attempts that throw in verify or settle are logged", async () => {
+  const broken = {
+    ...fake(),
+    verify: async () => { throw new Error("verify transport failed"); },
+    settle: async () => { throw new Error("settle transport failed"); },
+  } as any;
+  const { app, post } = await setup({}, broken);
+  const v = await post("/verify", { paymentPayload: payload("verify-failed"), paymentRequirements: req });
+  assert.equal(v.status, 400);
+  const s = await post("/settle", { paymentPayload: payload("settle-failed"), paymentRequirements: req });
+  assert.equal(s.status, 400);
+  const txs = await (await app.request("/transactions?env=testnet&limit=10")).json();
+  assert.deepEqual(txs.transactions.map((t: any) => [t.kind, t.status, t.error_reason]).sort(), [
+    ["settle", "failed", "invalid_payload"],
+    ["verify", "rejected", "invalid_payload"],
+  ]);
+  const stats = await (await app.request("/stats?env=testnet&days=7")).json();
+  assert.equal(stats.failed, 1);
+  assert.equal(stats.successRate, 0);
 });
 
 test("/health is 503 when a fee payer is low", async () => {

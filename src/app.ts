@@ -98,6 +98,9 @@ export function createFacilitatorApp({ facilitator, feePayers, store, env = {} }
     try {
       result = await facilitator.verify(paymentPayload, paymentRequirements);
     } catch (err: any) {
+      await log("verify", "rejected", paymentPayload, paymentRequirements, {
+        error_reason: "invalid_payload", error_message: String(err?.message || err).slice(0, 500), total_ms: Date.now() - started,
+      });
       return c.json({ isValid: false, invalidReason: "invalid_payload", invalidMessage: String(err?.message || err).slice(0, 300) }, 400);
     }
     if (!result.isValid) {
@@ -123,6 +126,9 @@ export function createFacilitatorApp({ facilitator, feePayers, store, env = {} }
     try {
       result = await facilitator.settle(paymentPayload, paymentRequirements);
     } catch (err: any) {
+      await log("settle", "failed", paymentPayload, paymentRequirements, {
+        error_reason: "invalid_payload", error_message: String(err?.message || err).slice(0, 500), total_ms: Date.now() - started,
+      });
       return c.json({ success: false, errorReason: "invalid_payload", errorMessage: String(err?.message || err).slice(0, 300), transaction: "", network: paymentRequirements.network ?? "" }, 400);
     }
     await log("settle", result?.success ? "settled" : "failed", paymentPayload, paymentRequirements, {
